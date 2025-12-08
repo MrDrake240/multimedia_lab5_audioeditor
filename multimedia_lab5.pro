@@ -12,12 +12,14 @@ SOURCES += \
     main.cpp \
     mainwindow.cpp \
     processedaudiosource.cpp \
+    spectrumwidget.cpp \
     wavewidget.cpp
 
 HEADERS += \
     equalizerwidget.h \
     mainwindow.h \
     processedaudiosource.h \
+    spectrumwidget.h \
     wavewidget.h
 
 FORMS += \
@@ -42,7 +44,8 @@ INCLUDEPATH += $$PWD/JUCE/modules
 
 DEFINES += JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 \
            JUCE_MODULE_AVAILABLE_juce_core=1 \
-           JUCE_MODULE_AVAILABLE_juce_dsp=1
+           JUCE_MODULE_AVAILABLE_juce_dsp=1 \
+           JUCE_DISABLE_ASSERTIONS=1
 
 SOURCES += $$PWD/JUCE/modules/juce_core/juce_core.cpp
 SOURCES += $$PWD/JUCE/modules/juce_core/juce_core_CompilationTime.cpp

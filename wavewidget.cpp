@@ -12,8 +12,6 @@ WaveWidget::WaveWidget(QWidget *parent)
     , m_positionLineColor(QColor(255, 100, 100)) // Красная линия позиции
     , m_backgroundColor(QColor(30, 30, 30))  // Темный фон
 {
-    setMinimumHeight(80);
-    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     setMouseTracking(true);
 }
 

@@ -10,12 +10,6 @@
 #include <juce_dsp/juce_dsp.h>
 #include <array>
 
-// -- УДАЛИТЬ ИЛИ ЗАКОММЕНТИРОВАТЬ RNNOISE --
-// extern "C" {
-//     #include <rnnoise.h>
-// }
-// -- КОНЕЦ БЛОКА --
-
 QT_BEGIN_NAMESPACE
 namespace Ui {
 class MainWindow;
@@ -24,6 +18,7 @@ QT_END_NAMESPACE
 
 class WaveWidget;
 class ProcessedAudioSource;
+//class SpectrumWidget;
 
 class MainWindow : public QMainWindow
 {
@@ -38,6 +33,9 @@ public:
     void ApplyNoiseReductionToBlock(juce::AudioBuffer<float>& buffer, int startSample, int numSamples);
     bool IsNoiseReductionEnabled() const { return m_noiseReductionEnabled; }
 
+protected:
+    void resizeEvent(QResizeEvent *event) override;
+
 private slots:
     void OnFileSelectClicked();
     void OnPlayStopToggled(bool checked);
@@ -48,6 +46,8 @@ private slots:
     void OnEqualizerChanged();
     void OnNoiseReductionToggled(bool checked);
     void OnPlaybackTimerTick();
+    void OnTrackSliderPressed();
+    void OnTrackSliderReleased();
 
 private:
     Ui::MainWindow *ui;
@@ -66,7 +66,6 @@ private:
     int m_numChannels;
     qint64 m_totalSamples;
 
-    // -- ЗАМЕНИТЬ RNNoise НА КЛАССИЧЕСКОЕ ШУМОПОДАВЛЕНИЕ --
     // Noise Gate (шумовые ворота)
     bool m_noiseReductionEnabled;
     QMutex m_noiseMutex;
@@ -88,6 +87,7 @@ private:
     QString m_currentFilePath;
     float m_volume;
     bool m_isPlaying;
+    bool m_wasPlayingBeforeSeeking;
 
     // Эквалайзер
     static constexpr int NUM_EQ_BANDS = 10;

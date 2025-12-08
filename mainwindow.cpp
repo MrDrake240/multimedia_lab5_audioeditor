@@ -1,7 +1,8 @@
 #include "mainwindow.h"
 #include "ui_mainwindow.h"
 #include "wavewidget.h"
-#include "processedaudiosource.h"  // ++ ДОБАВИТЬ
+//#include "spectrumwidget.h".h"
+#include "processedaudiosource.h"
 #include <QFileDialog>
 #include <QFileInfo>
 
@@ -15,12 +16,14 @@ MainWindow::MainWindow(QWidget *parent)
     , m_playbackTimer(new QTimer(this))
     , m_volume(1.0f)
     , m_isPlaying(false)
-    , m_noiseGateThreshold(-40.0f)   // ++ ДОБАВИТЬ: Порог -40 дБ
-    , m_noiseGateRatio(10.0f)        // ++ ДОБАВИТЬ: Соотношение 10:1
-    , m_noiseGateAttack(1.0f)        // ++ ДОБАВИТЬ: Атака 1 мс
-    , m_noiseGateRelease(100.0f)     // ++ ДОБАВИТЬ: Затухание 100 мс
+    , m_wasPlayingBeforeSeeking(false)
+    , m_noiseGateThreshold(-40.0f)   // Порог -40 дБ
+    , m_noiseGateRatio(10.0f)        // Соотношение 10:1
+    , m_noiseGateAttack(1.0f)        // Атака 1 мс
+    , m_noiseGateRelease(100.0f)     // Затухание 100 мс
 {
     ui->setupUi(this);
+    qDebug() << "mainwindwoheight" << height() << " width " << width();
     SetupAudio();
     SetupConnections();
 
@@ -43,7 +46,7 @@ MainWindow::MainWindow(QWidget *parent)
     ui->m_StepPrevButton->setEnabled(false);
     ui->m_stepPlusButton->setEnabled(false);
     ui->m_trackProgressBar->setEnabled(false);
-    ui->m_VolumeSlider->setValue(80);
+    ui->m_VolumeSlider->setValue(100);
 
     ShowStatusMessage(tr("Готово. Выберите аудиофайл для воспроизведения."));
 }
@@ -92,7 +95,13 @@ void MainWindow::SetupConnections()
             this, &MainWindow::OnStepPrevClicked);
     connect(ui->m_stepPlusButton, &QPushButton::clicked,
             this, &MainWindow::OnStepPlusClicked);
-    connect(ui->m_trackProgressBar, &QSlider::sliderMoved,
+    // connect(ui->m_trackProgressBar, &QSlider::sliderMoved,
+    //         this, &MainWindow::OnTrackProgressChanged);
+    connect(ui->m_trackProgressBar, &QSlider::sliderPressed,
+            this, &MainWindow::OnTrackSliderPressed);
+    connect(ui->m_trackProgressBar, &QSlider::sliderReleased,
+            this, &MainWindow::OnTrackSliderReleased);
+    connect(ui->m_trackProgressBar, &QSlider::valueChanged,
             this, &MainWindow::OnTrackProgressChanged);
     connect(ui->m_VolumeSlider, &QSlider::valueChanged,
             this, &MainWindow::OnVolumeChanged);
@@ -106,6 +115,7 @@ void MainWindow::SetupConnections()
 
 void MainWindow::OnFileSelectClicked()
 {
+    if(m_isPlaying) ui->m_PlayStopButton->click();
     QString filePath = QFileDialog::getOpenFileName(
         this,
         tr("Выберите аудиофайл"),
@@ -153,9 +163,11 @@ void MainWindow::LoadAudioFile(const QString& filePath)
     reader->read(&m_audioBuffer, 0, static_cast<int>(m_totalSamples), 0, true, true);
 
     // Обновление UI
+    qDebug() << "LoadAudioFile 1 " << size();
     ui->m_filePathLabel->setText(filePath);
     ui->m_trackProgressBar->setRange(0, static_cast<int>(m_totalSamples / m_sampleRate));
     ui->m_trackProgressBar->setValue(0);
+    qDebug() << "LoadAudioFile 2 " << size();
 
     double duration = static_cast<double>(m_totalSamples) / m_sampleRate;
     ui->m_MaxTimeValue->setText(FormatTime(duration));
@@ -166,17 +178,20 @@ void MainWindow::LoadAudioFile(const QString& filePath)
     ui->m_StepPrevButton->setEnabled(true);
     ui->m_stepPlusButton->setEnabled(true);
     ui->m_trackProgressBar->setEnabled(true);
+    qDebug() << "LoadAudioFile 3 " << size();
 
     // Обновление виджета волны
     UpdateWaveWidget();
 
+    qDebug() << "LoadAudioFile 4 " << size();
     // Применение текущих настроек
     OnVolumeChanged(ui->m_VolumeSlider->value());
+    qDebug() << "LoadAudioFile 5 " << size();
 
     // Обновляем спецификацию эквалайзера под новый файл
     m_audioSpec.sampleRate = m_sampleRate;
     m_audioSpec.numChannels = m_numChannels;
-
+    qDebug() << "LoadAudioFile 6 " << size();
     ShowStatusMessage(tr("Файл загружен: %1").arg(QFileInfo(filePath).fileName()));
 }
 
@@ -216,8 +231,14 @@ void MainWindow::OnStepPlusClicked()
 
 void MainWindow::OnTrackProgressChanged(int value)
 {
-    m_transportSource.setPosition(static_cast<double>(value));
-    UpdateTimeLabels();
+    // m_transportSource.setPosition(static_cast<double>(value));
+    // UpdateTimeLabels();
+    if (ui->m_trackProgressBar->isSliderDown())
+    {
+        // Слайдер зажат - обновляем позицию
+        m_transportSource.setPosition(static_cast<double>(value));
+        UpdateTimeLabels();
+    }
 }
 
 void MainWindow::OnVolumeChanged(int value)
@@ -292,6 +313,38 @@ void MainWindow::OnPlaybackTimerTick()
     UpdateTimeLabels();
 }
 
+void MainWindow::OnTrackSliderPressed()
+{
+    // Запоминаем, воспроизводилось ли аудио
+    m_wasPlayingBeforeSeeking = m_isPlaying;
+
+    // Если воспроизведение активно - останавливаем его
+    if (m_isPlaying)
+    {
+        m_transportSource.stop();
+        m_playbackTimer->stop();
+        // НЕ меняем m_isPlaying и состояние кнопки - это временная остановка
+    }
+}
+
+void MainWindow::OnTrackSliderReleased()
+{
+    // Применяем финальную позицию
+    int value = ui->m_trackProgressBar->value();
+    m_transportSource.setPosition(static_cast<double>(value));
+    UpdateTimeLabels();
+
+    // Если воспроизведение было активно - возобновляем его
+    if (m_wasPlayingBeforeSeeking)
+    {
+        m_transportSource.start();
+        m_playbackTimer->start();
+    }
+
+    // Сбрасываем флаг
+    m_wasPlayingBeforeSeeking = false;
+}
+
 void MainWindow::UpdateTimeLabels()
 {
     double currentPos = m_transportSource.getCurrentPosition();
@@ -299,7 +352,10 @@ void MainWindow::UpdateTimeLabels()
 
     if (!ui->m_trackProgressBar->isSliderDown())
     {
+        //ui->m_trackProgressBar->setValue(static_cast<int>(currentPos));
+        ui->m_trackProgressBar->blockSignals(true);
         ui->m_trackProgressBar->setValue(static_cast<int>(currentPos));
+        ui->m_trackProgressBar->blockSignals(false);
     }
 
     // Обновление позиции на WaveWidget
@@ -372,44 +428,6 @@ void MainWindow::ApplyEqualizerToBlock(juce::AudioBuffer<float>& buffer,
 
 void MainWindow::ApplyNoiseReductionToBlock(juce::AudioBuffer<float> &buffer, int startSample, int numSamples)
 {
-    // QMutexLocker locker(&m_noiseMutex);
-
-    // if (!m_denoiseState || numSamples == 0)
-    //     return;
-
-    // const int FRAME_SIZE = 480;  // RNNoise работает с блоками по 480 сэмплов
-
-    // // Обрабатываем каждый канал
-    // for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
-    // {
-    //     float* channelData = buffer.getWritePointer(channel, startSample);
-
-    //     // Обрабатываем блоками по 480 сэмплов
-    //     for (int i = 0; i < numSamples; i += FRAME_SIZE)
-    //     {
-    //         int currentFrameSize = std::min(FRAME_SIZE, numSamples - i);
-
-    //         // Копируем данные во временный буфер
-    //         std::copy(channelData + i, channelData + i + currentFrameSize, m_noiseBuffer.begin());
-
-    //         // Если блок меньше 480, дополняем нулями
-    //         if (currentFrameSize < FRAME_SIZE)
-    //         {
-    //             std::fill(m_noiseBuffer.begin() + currentFrameSize,
-    //                       m_noiseBuffer.begin() + FRAME_SIZE,
-    //                       0.0f);
-    //         }
-
-    //         // Применяем RNNoise
-    //         rnnoise_process_frame(m_denoiseState, m_noiseBuffer.data(), m_noiseBuffer.data());
-
-    //         // Копируем обработанные данные обратно
-    //         std::copy(m_noiseBuffer.begin(),
-    //                   m_noiseBuffer.begin() + currentFrameSize,
-    //                   channelData + i);
-    //     }
-    // }
-
     QMutexLocker locker(&m_noiseMutex);
 
     if (numSamples == 0)
@@ -429,4 +447,12 @@ void MainWindow::ApplyNoiseReductionToBlock(juce::AudioBuffer<float> &buffer, in
 
     // Применяем Noise Gate
     m_noiseGate.process(context);
+}
+
+void MainWindow::resizeEvent(QResizeEvent *event)
+{
+    QMainWindow::resizeEvent(event);
+    qDebug() << "  Новый размер:" << event->size();
+    qDebug() << "  CentralWidget размер:" << centralWidget()->size();
+    qDebug() << "  WaveWidget размер:" << ui->m_WaveWidget->size();
 }
