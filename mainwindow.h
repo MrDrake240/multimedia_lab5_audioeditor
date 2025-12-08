@@ -3,16 +3,18 @@
 
 #include <QMainWindow>
 #include <QTimer>
-#include <QVector>
-#include <memory>
-#include <juce_events/juce_events.h>
-#include <juce_data_structures/juce_data_structures.h>
+#include <QMutex>
 #include <juce_audio_basics/juce_audio_basics.h>
-#include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_audio_devices/juce_audio_devices.h>
+#include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_dsp/juce_dsp.h>
-//#include <rnnoise.h>
-#define RNNOISE_ENABLED
+#include <array>
+
+// -- УДАЛИТЬ ИЛИ ЗАКОММЕНТИРОВАТЬ RNNOISE --
+// extern "C" {
+//     #include <rnnoise.h>
+// }
+// -- КОНЕЦ БЛОКА --
 
 QT_BEGIN_NAMESPACE
 namespace Ui {
@@ -21,6 +23,7 @@ class MainWindow;
 QT_END_NAMESPACE
 
 class WaveWidget;
+class ProcessedAudioSource;
 
 class MainWindow : public QMainWindow
 {
@@ -29,6 +32,11 @@ class MainWindow : public QMainWindow
 public:
     explicit MainWindow(QWidget *parent = nullptr);
     ~MainWindow();
+
+    // Публичные методы для ProcessedAudioSource
+    void ApplyEqualizerToBlock(juce::AudioBuffer<float>& buffer, int startSample, int numSamples);
+    void ApplyNoiseReductionToBlock(juce::AudioBuffer<float>& buffer, int startSample, int numSamples);
+    bool IsNoiseReductionEnabled() const { return m_noiseReductionEnabled; }
 
 private slots:
     void OnFileSelectClicked();
@@ -48,6 +56,7 @@ private:
     juce::AudioFormatManager m_formatManager;
     std::unique_ptr<juce::AudioFormatReaderSource> m_readerSource;
     juce::AudioTransportSource m_transportSource;
+    std::unique_ptr<ProcessedAudioSource> m_processedSource;
     juce::AudioSourcePlayer m_sourcePlayer;
     juce::AudioDeviceManager m_deviceManager;
 
@@ -57,15 +66,20 @@ private:
     int m_numChannels;
     qint64 m_totalSamples;
 
-    // Эквалайзер
-    static constexpr int NUM_EQ_BANDS = 10;
-    std::array<juce::dsp::IIR::Filter<float>, NUM_EQ_BANDS> m_equalizerFilters;
-    bool m_equalizerEnabled;
-    juce::dsp::ProcessSpec m_audioSpec;
-
-    // RNNoise
-    //DenoiseState* m_denoiseState;
+    // -- ЗАМЕНИТЬ RNNoise НА КЛАССИЧЕСКОЕ ШУМОПОДАВЛЕНИЕ --
+    // Noise Gate (шумовые ворота)
     bool m_noiseReductionEnabled;
+    QMutex m_noiseMutex;
+
+    juce::dsp::NoiseGate<float> m_noiseGate;
+    juce::dsp::ProcessSpec m_noiseGateSpec;
+
+    // Параметры Noise Gate
+    float m_noiseGateThreshold;   // Порог в дБ (-60 дБ по умолчанию)
+    float m_noiseGateRatio;       // Коэффициент подавления (10:1 по умолчанию)
+    float m_noiseGateAttack;      // Время атаки в мс
+    float m_noiseGateRelease;     // Время затухания в мс
+    // -- КОНЕЦ БЛОКА --
 
     // UI таймер
     QTimer* m_playbackTimer;
@@ -74,6 +88,12 @@ private:
     QString m_currentFilePath;
     float m_volume;
     bool m_isPlaying;
+
+    // Эквалайзер
+    static constexpr int NUM_EQ_BANDS = 10;
+    std::array<juce::dsp::IIR::Filter<float>, NUM_EQ_BANDS> m_equalizerFilters;
+    juce::dsp::ProcessSpec m_audioSpec;
+    QMutex m_equalizerMutex;
 
     // Методы
     void SetupConnections();
@@ -88,4 +108,5 @@ private:
     void UpdateWaveWidget();
     void ShowStatusMessage(const QString& message, int timeout = 3000);
 };
+
 #endif // MAINWINDOW_H

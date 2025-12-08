@@ -1,8 +1,9 @@
 #include "mainwindow.h"
 #include "ui_mainwindow.h"
 #include "wavewidget.h"
+#include "processedaudiosource.h"  // ++ ДОБАВИТЬ
 #include <QFileDialog>
-#include <QMessageBox>
+#include <QFileInfo>
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
@@ -14,14 +15,25 @@ MainWindow::MainWindow(QWidget *parent)
     , m_playbackTimer(new QTimer(this))
     , m_volume(1.0f)
     , m_isPlaying(false)
+    , m_noiseGateThreshold(-40.0f)   // ++ ДОБАВИТЬ: Порог -40 дБ
+    , m_noiseGateRatio(10.0f)        // ++ ДОБАВИТЬ: Соотношение 10:1
+    , m_noiseGateAttack(1.0f)        // ++ ДОБАВИТЬ: Атака 1 мс
+    , m_noiseGateRelease(100.0f)     // ++ ДОБАВИТЬ: Затухание 100 мс
 {
     ui->setupUi(this);
-
     SetupAudio();
     SetupConnections();
 
-    // Инициализация RNNoise
-    //m_denoiseState = rnnoise_create(nullptr);
+    // Инициализация Noise Gate
+    m_noiseGateSpec.sampleRate = 44100;
+    m_noiseGateSpec.maximumBlockSize = 512;
+    m_noiseGateSpec.numChannels = 2;
+
+    m_noiseGate.prepare(m_noiseGateSpec);
+    m_noiseGate.setThreshold(m_noiseGateThreshold);
+    m_noiseGate.setRatio(m_noiseGateRatio);
+    m_noiseGate.setAttack(m_noiseGateAttack);
+    m_noiseGate.setRelease(m_noiseGateRelease);
 
     // Настройка таймера воспроизведения
     m_playbackTimer->setInterval(100);
@@ -39,10 +51,9 @@ MainWindow::MainWindow(QWidget *parent)
 MainWindow::~MainWindow()
 {
     m_transportSource.setSource(nullptr);
+    m_sourcePlayer.setSource(nullptr);
+    m_processedSource.reset();
     m_deviceManager.removeAudioCallback(&m_sourcePlayer);
-
-    // if (m_denoiseState)
-    //     rnnoise_destroy(m_denoiseState);
 
     delete ui;
 }
@@ -60,8 +71,15 @@ void MainWindow::SetupAudio()
         return;
     }
 
-    m_sourcePlayer.setSource(&m_transportSource);
+    // Создаем обработчик звука с эквалайзером
+    m_processedSource = std::make_unique<ProcessedAudioSource>(m_transportSource, this);
+    m_sourcePlayer.setSource(m_processedSource.get());
     m_deviceManager.addAudioCallback(&m_sourcePlayer);
+
+    // Инициализация спецификации для эквалайзера
+    m_audioSpec.sampleRate = 44100;
+    m_audioSpec.maximumBlockSize = 512;
+    m_audioSpec.numChannels = 2;
 }
 
 void MainWindow::SetupConnections()
@@ -122,6 +140,11 @@ void MainWindow::LoadAudioFile(const QString& filePath)
 
     m_sampleRate = static_cast<int>(reader->sampleRate);
     m_numChannels = static_cast<int>(reader->numChannels);
+
+    m_noiseGateSpec.sampleRate = m_sampleRate;
+    m_noiseGateSpec.numChannels = m_numChannels;
+    m_noiseGate.prepare(m_noiseGateSpec);
+
     m_totalSamples = reader->lengthInSamples;
     m_currentFilePath = filePath;
 
@@ -150,13 +173,16 @@ void MainWindow::LoadAudioFile(const QString& filePath)
     // Применение текущих настроек
     OnVolumeChanged(ui->m_VolumeSlider->value());
 
+    // Обновляем спецификацию эквалайзера под новый файл
+    m_audioSpec.sampleRate = m_sampleRate;
+    m_audioSpec.numChannels = m_numChannels;
+
     ShowStatusMessage(tr("Файл загружен: %1").arg(QFileInfo(filePath).fileName()));
 }
 
 void MainWindow::OnPlayStopToggled(bool checked)
 {
     m_isPlaying = checked;
-
     if (checked)
     {
         m_transportSource.start();
@@ -203,14 +229,10 @@ void MainWindow::OnVolumeChanged(int value)
 
 void MainWindow::OnEqualizerChanged()
 {
-    QVector<int> bandValues = ui->m_EqualizerWidget->GetBandValues();
-    m_equalizerEnabled = ui->m_EqualizerWidget->GetisActive();
+    QMutexLocker locker(&m_equalizerMutex);
 
-    if (!m_equalizerEnabled)
-    {
-        ShowStatusMessage(tr("Эквалайзер выключен"), 1000);
-        return;
-    }
+    // Получаем настройки эквалайзера
+    QVector<int> bandValues = ui->m_EqualizerWidget->GetBandValues();
 
     // Частоты для каждой полосы (в Гц)
     const std::array<float, NUM_EQ_BANDS> frequencies = {
@@ -218,35 +240,30 @@ void MainWindow::OnEqualizerChanged()
         1000.0f, 2000.0f, 4000.0f, 8000.0f, 16000.0f
     };
 
-    // Подготовка спецификации (если еще не готова)
-    if (m_audioSpec.sampleRate == 0)
+    // Инициализация фильтров при первом использовании
+    static bool filtersInitialized = false;
+    if (!filtersInitialized)
     {
-        m_audioSpec.sampleRate = m_sampleRate;
-        m_audioSpec.maximumBlockSize = 512;
-        m_audioSpec.numChannels = m_numChannels;
-
-        // Инициализация всех фильтров
         for (auto& filter : m_equalizerFilters)
         {
             filter.prepare(m_audioSpec);
         }
+        filtersInitialized = true;
     }
 
-    // Настройка каждого фильтра (теперь в обычном цикле)
+    // Настройка каждого фильтра
     for (int i = 0; i < NUM_EQ_BANDS; ++i)
     {
-        float gainDB = static_cast<float>(bandValues[i]);  // Значение в дБ (-12 до +12)
+        float gainDB = static_cast<float>(bandValues[i]);
         float gainLinear = juce::Decibels::decibelsToGain(gainDB);
 
-        // Создаем коэффициенты пик-фильтра
         auto coefficients = juce::dsp::IIR::Coefficients<float>::makePeakFilter(
             m_sampleRate,
-            frequencies[i],  // Центральная частота
-            1.0f,            // Q-фактор (ширина полосы)
-            gainLinear       // Усиление
+            frequencies[i],
+            1.0f,
+            gainLinear
             );
 
-        // Применяем коэффициенты к фильтру
         m_equalizerFilters[i].coefficients = coefficients;
     }
 
@@ -271,6 +288,7 @@ void MainWindow::OnPlaybackTimerTick()
             m_transportSource.setPosition(0);
         }
     }
+
     UpdateTimeLabels();
 }
 
@@ -308,11 +326,13 @@ void MainWindow::UpdateWaveWidget()
         // Передаем данные левого канала (или моно)
         QVector<float> samples;
         samples.reserve(m_audioBuffer.getNumSamples());
+
         const float* channelData = m_audioBuffer.getReadPointer(0);
         for (int i = 0; i < m_audioBuffer.getNumSamples(); ++i)
         {
             samples.append(channelData[i]);
         }
+
         waveWidget->SetAudioData(samples, m_sampleRate);
     }
 }
@@ -320,4 +340,93 @@ void MainWindow::UpdateWaveWidget()
 void MainWindow::ShowStatusMessage(const QString& message, int timeout)
 {
     ui->statusbar->showMessage(message, timeout);
+}
+
+// Применение эквалайзера к блоку аудио в реальном времени
+void MainWindow::ApplyEqualizerToBlock(juce::AudioBuffer<float>& buffer,
+                                       int startSample,
+                                       int numSamples)
+{
+    QMutexLocker locker(&m_equalizerMutex);
+
+    if (numSamples == 0)
+        return;
+
+    // Создаем субблок для обработки только нужной части буфера
+    juce::AudioBuffer<float> subBuffer(
+        buffer.getArrayOfWritePointers(),
+        buffer.getNumChannels(),
+        startSample,
+        numSamples
+        );
+
+    juce::dsp::AudioBlock<float> block(subBuffer);
+
+    // Применяем каждый фильтр последовательно
+    for (auto& filter : m_equalizerFilters)
+    {
+        juce::dsp::ProcessContextReplacing<float> context(block);
+        filter.process(context);
+    }
+}
+
+void MainWindow::ApplyNoiseReductionToBlock(juce::AudioBuffer<float> &buffer, int startSample, int numSamples)
+{
+    // QMutexLocker locker(&m_noiseMutex);
+
+    // if (!m_denoiseState || numSamples == 0)
+    //     return;
+
+    // const int FRAME_SIZE = 480;  // RNNoise работает с блоками по 480 сэмплов
+
+    // // Обрабатываем каждый канал
+    // for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
+    // {
+    //     float* channelData = buffer.getWritePointer(channel, startSample);
+
+    //     // Обрабатываем блоками по 480 сэмплов
+    //     for (int i = 0; i < numSamples; i += FRAME_SIZE)
+    //     {
+    //         int currentFrameSize = std::min(FRAME_SIZE, numSamples - i);
+
+    //         // Копируем данные во временный буфер
+    //         std::copy(channelData + i, channelData + i + currentFrameSize, m_noiseBuffer.begin());
+
+    //         // Если блок меньше 480, дополняем нулями
+    //         if (currentFrameSize < FRAME_SIZE)
+    //         {
+    //             std::fill(m_noiseBuffer.begin() + currentFrameSize,
+    //                       m_noiseBuffer.begin() + FRAME_SIZE,
+    //                       0.0f);
+    //         }
+
+    //         // Применяем RNNoise
+    //         rnnoise_process_frame(m_denoiseState, m_noiseBuffer.data(), m_noiseBuffer.data());
+
+    //         // Копируем обработанные данные обратно
+    //         std::copy(m_noiseBuffer.begin(),
+    //                   m_noiseBuffer.begin() + currentFrameSize,
+    //                   channelData + i);
+    //     }
+    // }
+
+    QMutexLocker locker(&m_noiseMutex);
+
+    if (numSamples == 0)
+        return;
+
+    // Создаем субблок для обработки
+    juce::AudioBuffer<float> subBuffer(
+        buffer.getArrayOfWritePointers(),
+        buffer.getNumChannels(),
+        startSample,
+        numSamples
+        );
+
+    // Создаем аудиоблок и контекст для обработки
+    juce::dsp::AudioBlock<float> block(subBuffer);
+    juce::dsp::ProcessContextReplacing<float> context(block);
+
+    // Применяем Noise Gate
+    m_noiseGate.process(context);
 }

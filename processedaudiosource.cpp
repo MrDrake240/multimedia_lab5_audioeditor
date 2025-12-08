@@ -27,7 +27,14 @@ void ProcessedAudioSource::getNextAudioBlock(const juce::AudioSourceChannelInfo&
     if (!m_mainWindow)
         return;
 
-    // Применяем эквалайзер (всегда активен)
+    if (m_mainWindow->IsNoiseReductionEnabled())
+    {
+        m_mainWindow->ApplyNoiseReductionToBlock(*bufferToFill.buffer,
+                                                 bufferToFill.startSample,
+                                                 bufferToFill.numSamples);
+    }
+
+    // Применяем эквалайзер
     m_mainWindow->ApplyEqualizerToBlock(*bufferToFill.buffer,
                                         bufferToFill.startSample,
                                         bufferToFill.numSamples);
