@@ -124,7 +124,7 @@ void MainWindow::OnFileSelectClicked()
         this,
         tr("Выберите аудиофайл"),
         QString(),
-        tr("Аудиофайлы (*.mp3 *.flac);;Все файлы (*.*)")
+        tr("Аудиофайлы (*.mp3 *.flac, *.wav);;Все файлы (*.*)")
         );
 
     if (!filePath.isEmpty())
@@ -135,12 +135,12 @@ void MainWindow::OnFileSelectClicked()
 
 void MainWindow::LoadAudioFile(const QString& filePath)
 {
+    // 1. Остановка текущего воспроизведения
     m_transportSource.stop();
     m_transportSource.setSource(nullptr);
     m_readerSource.reset();
 
-
-
+    // 2. Открытие файла
     juce::File file(filePath.toStdString());
     auto* reader = m_formatManager.createReaderFor(file);
 
@@ -150,27 +150,69 @@ void MainWindow::LoadAudioFile(const QString& filePath)
         return;
     }
 
+    // 3. Чтение метаданных (если есть метод)
+    // UpdateTrackInfo(reader->metadataValues);
+    // Или GetMetaData(filePath) - если вы используете асинхронный метод
+
+    // 4. Настройка источника
     m_readerSource = std::make_unique<juce::AudioFormatReaderSource>(reader, true);
+    // Transport source сам сделает ресэмплинг, если частоты не совпадают
     m_transportSource.setSource(m_readerSource.get(), 0, nullptr, reader->sampleRate);
 
+    // Сохраняем параметры ФАЙЛА (для отображения в UI и WaveWidget)
     m_sampleRate = static_cast<int>(reader->sampleRate);
     m_numChannels = static_cast<int>(reader->numChannels);
-
-    m_noiseGateSpec.sampleRate = m_sampleRate;
-    m_noiseGateSpec.numChannels = m_numChannels;
-    m_noiseGate.prepare(m_noiseGateSpec);
-
-    m_audioSpec.numChannels = m_numChannels;
-    m_audioSpec.sampleRate = m_sampleRate;
-    for(auto& filter : m_equalizerFilters) filter.prepare(m_audioSpec);
-
     m_totalSamples = reader->lengthInSamples;
     m_currentFilePath = filePath;
 
+    // --- ВАЖНОЕ ИСПРАВЛЕНИЕ: Настройка DSP под УСТРОЙСТВО ---
+
+    // Получаем параметры текущего аудиоустройства вывода
+    double deviceSampleRate = 44100.0;
+    int deviceChannels = 2; // По умолчанию стерео
+
+    auto* currentDevice = m_deviceManager.getCurrentAudioDevice();
+    if (currentDevice)
+    {
+        deviceSampleRate = currentDevice->getCurrentSampleRate();
+        // Нам важны output каналы, так как обработка идет перед выводом
+        auto activeChans = currentDevice->getActiveOutputChannels();
+        if (activeChans.countNumberOfSetBits() > 0) {
+            // Обычно 2, но берем реальность.
+            // Но для простоты обработки лучше всегда готовить DSP как минимум на 2 канала
+            deviceChannels = std::max(2, activeChans.countNumberOfSetBits());
+        }
+    }
+
+    // Настраиваем спецификации DSP под УСТРОЙСТВО
+    m_noiseGateSpec.sampleRate = deviceSampleRate;
+    m_noiseGateSpec.numChannels = deviceChannels;
+    m_noiseGateSpec.maximumBlockSize = 512; // Стандартный блок
+
+    m_audioSpec.sampleRate = deviceSampleRate;
+    m_audioSpec.numChannels = deviceChannels;
+    m_audioSpec.maximumBlockSize = 512;
+
+    // Применяем настройки к процессорам
+    m_noiseGate.prepare(m_noiseGateSpec);
+
+    for (auto& filter : m_equalizerFilters)
+    {
+        filter.prepare(m_audioSpec);
+    }
+
+    // Принудительно обновляем коэффициенты эквалайзера под новую частоту устройства
+    OnEqualizerChanged();
+
+    // --------------------------------------------------------
+
+    // 5. Загрузка буфера для визуализации (WaveWidget рисует исходный файл)
     m_audioBuffer.setSize(m_numChannels, static_cast<int>(m_totalSamples));
+    // Читаем весь файл в память (осторожно с большими файлами > 500мб)
     reader->read(&m_audioBuffer, 0, static_cast<int>(m_totalSamples), 0, true, true);
 
-    ui->m_filePathLabel->setText(filePath);
+    // 6. Обновление UI
+    ui->m_filePathLabel->setText(QFileInfo(filePath).fileName()); // Имя файла пока метаданные грузятся
     ui->m_trackProgressBar->setRange(0, static_cast<int>(m_totalSamples / m_sampleRate));
     ui->m_trackProgressBar->setValue(0);
 
@@ -178,6 +220,7 @@ void MainWindow::LoadAudioFile(const QString& filePath)
     ui->m_MaxTimeValue->setText(FormatTime(duration));
     ui->m_CurrentTimeValue->setText(FormatTime(0));
 
+    // Активация элементов управления
     ui->m_PlayStopButton->setEnabled(true);
     ui->m_StepPrevButton->setEnabled(true);
     ui->m_stepPlusButton->setEnabled(true);
@@ -185,11 +228,8 @@ void MainWindow::LoadAudioFile(const QString& filePath)
 
     UpdateWaveWidget();
 
-    OnVolumeChanged(ui->m_VolumeSlider->value());
-
-    m_audioSpec.sampleRate = m_sampleRate;
-    m_audioSpec.numChannels = m_numChannels;
-    ShowStatusMessage(tr("Файл загружен: %1").arg(QFileInfo(filePath).fileName()));
+    // Статус
+    ShowStatusMessage(tr("Файл загружен: %1 (%2 Hz)").arg(QFileInfo(filePath).fileName()).arg(m_sampleRate));
 
     GetMetaData(filePath);
 }
