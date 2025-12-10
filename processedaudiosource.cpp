@@ -27,14 +27,6 @@ void ProcessedAudioSource::getNextAudioBlock(const juce::AudioSourceChannelInfo&
     if (!m_mainWindow)
         return;
 
-    // auto* spectrumWidget = m_mainWindow->findChild<SpectrumWidget*>("m_SpectrumWidget");
-    // if (spectrumWidget)
-    // {
-    //     spectrumWidget->UpdateSpectrum(*bufferToFill.buffer,
-    //                                    bufferToFill.startSample,
-    //                                    bufferToFill.numSamples);
-    // }
-
     if (m_mainWindow->IsNoiseReductionEnabled())
     {
         m_mainWindow->ApplyNoiseReductionToBlock(*bufferToFill.buffer,

@@ -18,7 +18,6 @@ QT_END_NAMESPACE
 
 class WaveWidget;
 class ProcessedAudioSource;
-//class SpectrumWidget;
 
 class MainWindow : public QMainWindow
 {
@@ -78,12 +77,9 @@ private:
     float m_noiseGateRatio;       // Коэффициент подавления (10:1 по умолчанию)
     float m_noiseGateAttack;      // Время атаки в мс
     float m_noiseGateRelease;     // Время затухания в мс
-    // -- КОНЕЦ БЛОКА --
 
-    // UI таймер
     QTimer* m_playbackTimer;
 
-    // Состояние
     QString m_currentFilePath;
     float m_volume;
     bool m_isPlaying;
@@ -95,7 +91,6 @@ private:
     juce::dsp::ProcessSpec m_audioSpec;
     QMutex m_equalizerMutex;
 
-    // Методы
     void SetupConnections();
     void SetupAudio();
     void LoadAudioFile(const QString& filePath);

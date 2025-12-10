@@ -1,11 +1,9 @@
 #ifndef PROCESSEDAUDIOSOURCE_H
 #define PROCESSEDAUDIOSOURCE_H
 
-//#include "spectrumwidget.h"
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_audio_devices/juce_audio_devices.h>
 
-// Forward declaration
 class MainWindow;
 
 class ProcessedAudioSource : public juce::AudioSource

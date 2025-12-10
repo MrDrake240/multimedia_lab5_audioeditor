@@ -1,6 +1,5 @@
 #include <juce_core/juce_core.h>
 
-// Определяем константы времени и даты компиляции, которые требует JUCE
 namespace juce
 {
 extern const char* const juce_compilationDate = __DATE__;

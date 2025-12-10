@@ -32,7 +32,6 @@ void EqualizerWidget::SetupConnections()
 {
     connect(ui->m_PresetComboBox, &QComboBox::currentIndexChanged, this, &EqualizerWidget::OnPresetChanged);
 
-    // Для всех слайдеров
     for (auto* slider : m_BandSliders)
         connect(slider, &QSlider::valueChanged, this, &EqualizerWidget::EmitChanged);
 }

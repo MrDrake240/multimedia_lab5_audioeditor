@@ -1,7 +1,6 @@
 #include "mainwindow.h"
 #include "ui_mainwindow.h"
 #include "wavewidget.h"
-//#include "spectrumwidget.h".h"
 #include "processedaudiosource.h"
 #include <QFileDialog>
 #include <QFileInfo>
@@ -17,7 +16,7 @@ MainWindow::MainWindow(QWidget *parent)
     , m_volume(1.0f)
     , m_isPlaying(false)
     , m_wasPlayingBeforeSeeking(false)
-    , m_noiseGateThreshold(-40.0f)   // Порог -40 дБ
+    , m_noiseGateThreshold(-60.0f)   // Порог -60 дБ
     , m_noiseGateRatio(10.0f)        // Соотношение 10:1
     , m_noiseGateAttack(1.0f)        // Атака 1 мс
     , m_noiseGateRelease(100.0f)     // Затухание 100 мс
@@ -95,8 +94,6 @@ void MainWindow::SetupConnections()
             this, &MainWindow::OnStepPrevClicked);
     connect(ui->m_stepPlusButton, &QPushButton::clicked,
             this, &MainWindow::OnStepPlusClicked);
-    // connect(ui->m_trackProgressBar, &QSlider::sliderMoved,
-    //         this, &MainWindow::OnTrackProgressChanged);
     connect(ui->m_trackProgressBar, &QSlider::sliderPressed,
             this, &MainWindow::OnTrackSliderPressed);
     connect(ui->m_trackProgressBar, &QSlider::sliderReleased,
@@ -163,11 +160,9 @@ void MainWindow::LoadAudioFile(const QString& filePath)
     reader->read(&m_audioBuffer, 0, static_cast<int>(m_totalSamples), 0, true, true);
 
     // Обновление UI
-    qDebug() << "LoadAudioFile 1 " << size();
     ui->m_filePathLabel->setText(filePath);
     ui->m_trackProgressBar->setRange(0, static_cast<int>(m_totalSamples / m_sampleRate));
     ui->m_trackProgressBar->setValue(0);
-    qDebug() << "LoadAudioFile 2 " << size();
 
     double duration = static_cast<double>(m_totalSamples) / m_sampleRate;
     ui->m_MaxTimeValue->setText(FormatTime(duration));
@@ -178,20 +173,16 @@ void MainWindow::LoadAudioFile(const QString& filePath)
     ui->m_StepPrevButton->setEnabled(true);
     ui->m_stepPlusButton->setEnabled(true);
     ui->m_trackProgressBar->setEnabled(true);
-    qDebug() << "LoadAudioFile 3 " << size();
 
     // Обновление виджета волны
     UpdateWaveWidget();
 
-    qDebug() << "LoadAudioFile 4 " << size();
     // Применение текущих настроек
     OnVolumeChanged(ui->m_VolumeSlider->value());
-    qDebug() << "LoadAudioFile 5 " << size();
 
     // Обновляем спецификацию эквалайзера под новый файл
     m_audioSpec.sampleRate = m_sampleRate;
     m_audioSpec.numChannels = m_numChannels;
-    qDebug() << "LoadAudioFile 6 " << size();
     ShowStatusMessage(tr("Файл загружен: %1").arg(QFileInfo(filePath).fileName()));
 }
 
@@ -231,11 +222,8 @@ void MainWindow::OnStepPlusClicked()
 
 void MainWindow::OnTrackProgressChanged(int value)
 {
-    // m_transportSource.setPosition(static_cast<double>(value));
-    // UpdateTimeLabels();
     if (ui->m_trackProgressBar->isSliderDown())
     {
-        // Слайдер зажат - обновляем позицию
         m_transportSource.setPosition(static_cast<double>(value));
         UpdateTimeLabels();
     }
@@ -315,7 +303,6 @@ void MainWindow::OnPlaybackTimerTick()
 
 void MainWindow::OnTrackSliderPressed()
 {
-    // Запоминаем, воспроизводилось ли аудио
     m_wasPlayingBeforeSeeking = m_isPlaying;
 
     // Если воспроизведение активно - останавливаем его
@@ -323,7 +310,6 @@ void MainWindow::OnTrackSliderPressed()
     {
         m_transportSource.stop();
         m_playbackTimer->stop();
-        // НЕ меняем m_isPlaying и состояние кнопки - это временная остановка
     }
 }
 
@@ -379,7 +365,6 @@ void MainWindow::UpdateWaveWidget()
     auto* waveWidget = qobject_cast<WaveWidget*>(ui->m_WaveWidget);
     if (waveWidget && m_audioBuffer.getNumSamples() > 0)
     {
-        // Передаем данные левого канала (или моно)
         QVector<float> samples;
         samples.reserve(m_audioBuffer.getNumSamples());
 
@@ -398,7 +383,6 @@ void MainWindow::ShowStatusMessage(const QString& message, int timeout)
     ui->statusbar->showMessage(message, timeout);
 }
 
-// Применение эквалайзера к блоку аудио в реальном времени
 void MainWindow::ApplyEqualizerToBlock(juce::AudioBuffer<float>& buffer,
                                        int startSample,
                                        int numSamples)
@@ -452,7 +436,4 @@ void MainWindow::ApplyNoiseReductionToBlock(juce::AudioBuffer<float> &buffer, in
 void MainWindow::resizeEvent(QResizeEvent *event)
 {
     QMainWindow::resizeEvent(event);
-    qDebug() << "  Новый размер:" << event->size();
-    qDebug() << "  CentralWidget размер:" << centralWidget()->size();
-    qDebug() << "  WaveWidget размер:" << ui->m_WaveWidget->size();
 }

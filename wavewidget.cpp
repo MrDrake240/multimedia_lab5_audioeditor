@@ -7,10 +7,10 @@ WaveWidget::WaveWidget(QWidget *parent)
     , m_sampleRate(44100)
     , m_playbackPosition(0.0)
     , m_clickPosition(0.0)
-    , m_waveColor(QColor(70, 130, 180))      // Steel Blue
-    , m_playedColor(QColor(100, 180, 220))   // Светлее для проигранной части
-    , m_positionLineColor(QColor(255, 100, 100)) // Красная линия позиции
-    , m_backgroundColor(QColor(30, 30, 30))  // Темный фон
+    , m_waveColor(QColor(70, 130, 180))
+    , m_playedColor(QColor(100, 180, 220))
+    , m_positionLineColor(QColor(255, 100, 100))
+    , m_backgroundColor(QColor(30, 30, 30))
 {
     setMouseTracking(true);
 }
@@ -100,7 +100,7 @@ void WaveWidget::paintEvent(QPaintEvent *event)
     int w = width();
     int h = height();
     int centerY = h / 2;
-    float scaleY = static_cast<float>(h) / 2.0f * 0.9f; // 90% высоты
+    float scaleY = static_cast<float>(h) / 2.0f * 0.9f; // 90% высоты виджета
 
     int positionX = static_cast<int>(m_playbackPosition * w);
 

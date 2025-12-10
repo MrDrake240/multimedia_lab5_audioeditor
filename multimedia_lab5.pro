@@ -12,14 +12,12 @@ SOURCES += \
     main.cpp \
     mainwindow.cpp \
     processedaudiosource.cpp \
-    spectrumwidget.cpp \
     wavewidget.cpp
 
 HEADERS += \
     equalizerwidget.h \
     mainwindow.h \
     processedaudiosource.h \
-    spectrumwidget.h \
     wavewidget.h
 
 FORMS += \
