@@ -3,8 +3,7 @@
 
 #include <QWidget>
 #include <QVector>
-#include <QPainter>
-#include <QMouseEvent>
+#include <QColor>
 
 class WaveWidget : public QWidget
 {
@@ -12,9 +11,14 @@ class WaveWidget : public QWidget
 
 public:
     explicit WaveWidget(QWidget *parent = nullptr);
-    ~WaveWidget() = default;
+    ~WaveWidget() override = default;
 
-    void SetAudioData(const QVector<float>& samples, int sampleRate);
+    // Полная загрузка данных (для отображения оригинального файла при открытии)
+    void SetAudioData(const QVector<QVector<float>>& channelsData, int sampleRate);
+
+    // Точечное обновление (перезаписывает кусок графика обработанными данными)
+    void UpdateAudioData(qsizetype startSample, const QVector<QVector<float>>& channelsData);
+
     void SetPlaybackPosition(double position);
     void Clear();
 
@@ -29,9 +33,13 @@ protected:
     void resizeEvent(QResizeEvent *event) override;
 
 private:
-    QVector<float> m_samples;
-    QVector<float> m_peaksPositive;
-    QVector<float> m_peaksNegative;
+    // Хранилище данных: [канал][сэмпл]
+    QVector<QVector<float>> m_channelsData;
+
+    // Пики для отрисовки: [канал][пиксель]
+    QVector<QVector<float>> m_peaksPositive;
+    QVector<QVector<float>> m_peaksNegative;
+
     int m_sampleRate;
     double m_playbackPosition;
     double m_clickPosition;
@@ -40,8 +48,12 @@ private:
     QColor m_playedColor;
     QColor m_positionLineColor;
     QColor m_backgroundColor;
+    QColor m_channelSeparatorColor;
 
-    void CalculatePeaks();
+    // startPixel/endPixel позволяют пересчитывать только узкую полоску графика
+    void CalculatePeaks(int startPixel = -1, int endPixel = -1);
+
+    int SampleToPixel(qsizetype sample) const;
 };
 
 #endif // WAVEWIDGET_H

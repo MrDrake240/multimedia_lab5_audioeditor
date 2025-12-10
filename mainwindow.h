@@ -4,11 +4,15 @@
 #include <QMainWindow>
 #include <QTimer>
 #include <QMutex>
+#include <QQueue>
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_dsp/juce_dsp.h>
 #include <array>
+#include <QMediaPlayer>
+#include <QMediaMetaData>
+#include <QAudioOutput>
 
 QT_BEGIN_NAMESPACE
 namespace Ui {
@@ -18,6 +22,11 @@ QT_END_NAMESPACE
 
 class WaveWidget;
 class ProcessedAudioSource;
+
+struct AudioBlockChunk {
+    qsizetype startSample;
+    QVector<QVector<float>> data;
+};
 
 class MainWindow : public QMainWindow
 {
@@ -31,6 +40,9 @@ public:
     void ApplyEqualizerToBlock(juce::AudioBuffer<float>& buffer, int startSample, int numSamples);
     void ApplyNoiseReductionToBlock(juce::AudioBuffer<float>& buffer, int startSample, int numSamples);
     bool IsNoiseReductionEnabled() const { return m_noiseReductionEnabled; }
+    void UpdateWaveWidget();
+    void AddProcessedBlockToVisualizer(qsizetype startSample, const juce::AudioBuffer<float>& buffer);
+    int GetFileSampleRate() const { return m_sampleRate; }
 
 protected:
     void resizeEvent(QResizeEvent *event) override;
@@ -47,9 +59,17 @@ private slots:
     void OnPlaybackTimerTick();
     void OnTrackSliderPressed();
     void OnTrackSliderReleased();
+    void OnMetaDataReady();
 
 private:
     Ui::MainWindow *ui;
+
+    // Для метаданных
+    QMediaPlayer* m_metaReaderPlayer;
+    void GetMetaData(const QString& filePath);
+
+    QQueue<AudioBlockChunk> m_visualQueue;
+    QMutex m_visualMutex;
 
     // Аудио данные
     juce::AudioFormatManager m_formatManager;
@@ -100,7 +120,6 @@ private:
     void ApplyNoiseReduction(juce::AudioBuffer<float>& buffer);
     void ApplyVolume(juce::AudioBuffer<float>& buffer);
     QString FormatTime(double seconds);
-    void UpdateWaveWidget();
     void ShowStatusMessage(const QString& message, int timeout = 3000);
 };
 

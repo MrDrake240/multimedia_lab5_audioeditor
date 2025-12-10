@@ -22,7 +22,14 @@ MainWindow::MainWindow(QWidget *parent)
     , m_noiseGateRelease(100.0f)     // Затухание 100 мс
 {
     ui->setupUi(this);
-    qDebug() << "mainwindwoheight" << height() << " width " << width();
+
+    m_metaReaderPlayer = new QMediaPlayer(this);
+    // Аудиовыход нужен, чтобы Qt 6 не ругался в консоль, но громкость ставим 0
+    auto* dummyOutput = new QAudioOutput(this);
+    dummyOutput->setVolume(0.0f);
+    m_metaReaderPlayer->setAudioOutput(dummyOutput);
+    connect(m_metaReaderPlayer, &QMediaPlayer::metaDataChanged, this, &MainWindow::OnMetaDataReady);
+
     SetupAudio();
     SetupConnections();
 
@@ -117,7 +124,7 @@ void MainWindow::OnFileSelectClicked()
         this,
         tr("Выберите аудиофайл"),
         QString(),
-        tr("Аудиофайлы (*.wav *.mp3 *.flac *.ogg *.aiff);;Все файлы (*.*)")
+        tr("Аудиофайлы (*.mp3 *.flac);;Все файлы (*.*)")
         );
 
     if (!filePath.isEmpty())
@@ -128,10 +135,11 @@ void MainWindow::OnFileSelectClicked()
 
 void MainWindow::LoadAudioFile(const QString& filePath)
 {
-    // Остановка текущего воспроизведения
     m_transportSource.stop();
     m_transportSource.setSource(nullptr);
     m_readerSource.reset();
+
+
 
     juce::File file(filePath.toStdString());
     auto* reader = m_formatManager.createReaderFor(file);
@@ -152,14 +160,16 @@ void MainWindow::LoadAudioFile(const QString& filePath)
     m_noiseGateSpec.numChannels = m_numChannels;
     m_noiseGate.prepare(m_noiseGateSpec);
 
+    m_audioSpec.numChannels = m_numChannels;
+    m_audioSpec.sampleRate = m_sampleRate;
+    for(auto& filter : m_equalizerFilters) filter.prepare(m_audioSpec);
+
     m_totalSamples = reader->lengthInSamples;
     m_currentFilePath = filePath;
 
-    // Загрузка буфера для визуализации
     m_audioBuffer.setSize(m_numChannels, static_cast<int>(m_totalSamples));
     reader->read(&m_audioBuffer, 0, static_cast<int>(m_totalSamples), 0, true, true);
 
-    // Обновление UI
     ui->m_filePathLabel->setText(filePath);
     ui->m_trackProgressBar->setRange(0, static_cast<int>(m_totalSamples / m_sampleRate));
     ui->m_trackProgressBar->setValue(0);
@@ -168,22 +178,20 @@ void MainWindow::LoadAudioFile(const QString& filePath)
     ui->m_MaxTimeValue->setText(FormatTime(duration));
     ui->m_CurrentTimeValue->setText(FormatTime(0));
 
-    // Активация элементов управления
     ui->m_PlayStopButton->setEnabled(true);
     ui->m_StepPrevButton->setEnabled(true);
     ui->m_stepPlusButton->setEnabled(true);
     ui->m_trackProgressBar->setEnabled(true);
 
-    // Обновление виджета волны
     UpdateWaveWidget();
 
-    // Применение текущих настроек
     OnVolumeChanged(ui->m_VolumeSlider->value());
 
-    // Обновляем спецификацию эквалайзера под новый файл
     m_audioSpec.sampleRate = m_sampleRate;
     m_audioSpec.numChannels = m_numChannels;
     ShowStatusMessage(tr("Файл загружен: %1").arg(QFileInfo(filePath).fileName()));
+
+    GetMetaData(filePath);
 }
 
 void MainWindow::OnPlayStopToggled(bool checked)
@@ -233,6 +241,7 @@ void MainWindow::OnVolumeChanged(int value)
 {
     m_volume = static_cast<float>(value) / 100.0f;
     m_transportSource.setGain(m_volume);
+
     ShowStatusMessage(tr("Громкость: %1%").arg(value), 1000);
 }
 
@@ -283,6 +292,7 @@ void MainWindow::OnNoiseReductionToggled(bool checked)
 {
     m_noiseReductionEnabled = checked;
     QString state = checked ? tr("включено") : tr("выключено");
+
     ShowStatusMessage(tr("Шумоподавление %1").arg(state), 1500);
 }
 
@@ -298,6 +308,22 @@ void MainWindow::OnPlaybackTimerTick()
         }
     }
 
+    QQueue<AudioBlockChunk> chunks;
+    {
+        QMutexLocker locker(&m_visualMutex);
+        if (!m_visualQueue.isEmpty()) {
+            chunks = m_visualQueue;
+            m_visualQueue.clear();
+        }
+    }
+
+    auto* waveWidget = qobject_cast<WaveWidget*>(ui->m_WaveWidget);
+    if (waveWidget && !chunks.isEmpty()) {
+        for (const auto& chunk : chunks) {
+            waveWidget->UpdateAudioData(chunk.startSample, chunk.data);
+        }
+    }
+
     UpdateTimeLabels();
 }
 
@@ -305,7 +331,6 @@ void MainWindow::OnTrackSliderPressed()
 {
     m_wasPlayingBeforeSeeking = m_isPlaying;
 
-    // Если воспроизведение активно - останавливаем его
     if (m_isPlaying)
     {
         m_transportSource.stop();
@@ -315,20 +340,74 @@ void MainWindow::OnTrackSliderPressed()
 
 void MainWindow::OnTrackSliderReleased()
 {
-    // Применяем финальную позицию
     int value = ui->m_trackProgressBar->value();
     m_transportSource.setPosition(static_cast<double>(value));
     UpdateTimeLabels();
 
-    // Если воспроизведение было активно - возобновляем его
     if (m_wasPlayingBeforeSeeking)
     {
         m_transportSource.start();
         m_playbackTimer->start();
     }
 
-    // Сбрасываем флаг
     m_wasPlayingBeforeSeeking = false;
+}
+
+void MainWindow::OnMetaDataReady()
+{
+    QMediaMetaData metaData = m_metaReaderPlayer->metaData();
+
+    QString title = metaData.stringValue(QMediaMetaData::Title);
+    if (title.isEmpty()) {
+        title = QFileInfo(m_metaReaderPlayer->source().toLocalFile()).fileName();
+    }
+
+    QString artist = metaData.stringValue(QMediaMetaData::ContributingArtist);
+    if (artist.isEmpty()) {
+        artist = metaData.stringValue(QMediaMetaData::AlbumArtist);
+    }
+    if (artist.isEmpty()) artist = "Unknown Artist";
+
+    QString album = metaData.stringValue(QMediaMetaData::AlbumTitle);
+
+    QString year = metaData.stringValue(QMediaMetaData::Date); // Часто возвращает полный ISO формат
+
+    ui->m_AudioTitle->setText(title);
+    ui->m_AudioArtist->setText(artist);
+    ui->m_AudioAlbum->setText(album);
+    ui->m_AudioYear->setText(year);
+
+    setWindowTitle(QString("%1 - %2").arg(artist, title));
+
+    QImage coverImage = metaData.value(QMediaMetaData::CoverArtImage).value<QImage>();
+
+    if (coverImage.isNull()) {
+        coverImage = metaData.value(QMediaMetaData::ThumbnailImage).value<QImage>();
+    }
+
+    if (!coverImage.isNull()) {
+        QPixmap coverPixmap = QPixmap::fromImage(coverImage);
+
+        int w = ui->m_AudioCover->width();
+        int h = ui->m_AudioCover->height();
+        ui->m_AudioCover->setPixmap(coverPixmap.scaled(w, h, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+
+        qDebug() << "Cover art loaded:" << coverImage.size();
+    } else {
+        ui->m_AudioCover->setPixmap(QPixmap());
+        qDebug() << "No cover art found.";
+    }
+}
+
+void MainWindow::GetMetaData(const QString &filePath)
+{
+    ui->m_AudioTitle->setText("Loading...");
+    ui->m_AudioArtist->setText("");
+    ui->m_AudioAlbum->setText("");
+    ui->m_AudioYear->setText("");
+    ui->m_AudioCover->setPixmap(QPixmap());
+
+    m_metaReaderPlayer->setSource(QUrl::fromLocalFile(filePath));
 }
 
 void MainWindow::UpdateTimeLabels()
@@ -344,7 +423,6 @@ void MainWindow::UpdateTimeLabels()
         ui->m_trackProgressBar->blockSignals(false);
     }
 
-    // Обновление позиции на WaveWidget
     auto* waveWidget = qobject_cast<WaveWidget*>(ui->m_WaveWidget);
     if (waveWidget)
     {
@@ -363,19 +441,39 @@ QString MainWindow::FormatTime(double seconds)
 void MainWindow::UpdateWaveWidget()
 {
     auto* waveWidget = qobject_cast<WaveWidget*>(ui->m_WaveWidget);
-    if (waveWidget && m_audioBuffer.getNumSamples() > 0)
-    {
-        QVector<float> samples;
-        samples.reserve(m_audioBuffer.getNumSamples());
+    if (!waveWidget || m_audioBuffer.getNumSamples() == 0) return;
 
-        const float* channelData = m_audioBuffer.getReadPointer(0);
-        for (int i = 0; i < m_audioBuffer.getNumSamples(); ++i)
-        {
-            samples.append(channelData[i]);
-        }
+    int numSamples = m_audioBuffer.getNumSamples();
+    QVector<QVector<float>> fullData(m_numChannels);
 
-        waveWidget->SetAudioData(samples, m_sampleRate);
+    for (int ch = 0; ch < m_numChannels; ++ch) {
+        fullData[ch].resize(numSamples);
+        std::memcpy(fullData[ch].data(), m_audioBuffer.getReadPointer(ch), numSamples * sizeof(float));
     }
+
+    waveWidget->SetAudioData(fullData, m_sampleRate);
+}
+
+void MainWindow::AddProcessedBlockToVisualizer(qsizetype startSample, const juce::AudioBuffer<float> &buffer)
+{
+    if (m_totalSamples == 0) return;
+
+    AudioBlockChunk chunk;
+    chunk.startSample = startSample;
+
+    int bufferChannels = buffer.getNumChannels();
+    int numSamples = buffer.getNumSamples();
+
+    chunk.data.resize(bufferChannels);
+    for (int ch = 0; ch < bufferChannels; ++ch) {
+        chunk.data[ch].resize(numSamples);
+        if (numSamples > 0) {
+            std::memcpy(chunk.data[ch].data(), buffer.getReadPointer(ch), numSamples * sizeof(float));
+        }
+    }
+
+    QMutexLocker locker(&m_visualMutex);
+    m_visualQueue.enqueue(chunk);
 }
 
 void MainWindow::ShowStatusMessage(const QString& message, int timeout)
@@ -392,7 +490,6 @@ void MainWindow::ApplyEqualizerToBlock(juce::AudioBuffer<float>& buffer,
     if (numSamples == 0)
         return;
 
-    // Создаем субблок для обработки только нужной части буфера
     juce::AudioBuffer<float> subBuffer(
         buffer.getArrayOfWritePointers(),
         buffer.getNumChannels(),
@@ -402,7 +499,6 @@ void MainWindow::ApplyEqualizerToBlock(juce::AudioBuffer<float>& buffer,
 
     juce::dsp::AudioBlock<float> block(subBuffer);
 
-    // Применяем каждый фильтр последовательно
     for (auto& filter : m_equalizerFilters)
     {
         juce::dsp::ProcessContextReplacing<float> context(block);
@@ -417,7 +513,6 @@ void MainWindow::ApplyNoiseReductionToBlock(juce::AudioBuffer<float> &buffer, in
     if (numSamples == 0)
         return;
 
-    // Создаем субблок для обработки
     juce::AudioBuffer<float> subBuffer(
         buffer.getArrayOfWritePointers(),
         buffer.getNumChannels(),
@@ -425,11 +520,9 @@ void MainWindow::ApplyNoiseReductionToBlock(juce::AudioBuffer<float> &buffer, in
         numSamples
         );
 
-    // Создаем аудиоблок и контекст для обработки
     juce::dsp::AudioBlock<float> block(subBuffer);
     juce::dsp::ProcessContextReplacing<float> context(block);
 
-    // Применяем Noise Gate
     m_noiseGate.process(context);
 }
 
